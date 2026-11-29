@@ -128,3 +128,16 @@ def test_unreadable_model_output_returns_400(client, tmp_path):
         )
     assert response.status_code == 400
     assert response.json()["message"] == "Failed to parse check."
+
+
+def test_default_cors_does_not_allow_any_origin(client):
+    response = client.options(
+        "/health",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    # CORS middleware is off by default, so the preflight is not accepted.
+    assert response.headers.get("access-control-allow-origin") != "*"
+    assert response.headers.get("access-control-allow-credentials") != "true"

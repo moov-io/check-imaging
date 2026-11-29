@@ -1,7 +1,10 @@
 import io
+import ipaddress
 import os
+import socket
 from typing import Callable
 from functools import wraps
+from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 import pillow_avif
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -19,16 +22,52 @@ MODEL_NAME = 'llava:7b'
 MODEL_UNAVAILABLE = 'The check image model is not available'
 
 
+class UnsafeImageURL(ValueError):
+    """Raised when an image URL is not a public HTTP(S) address."""
+
+
+def assert_safe_image_url(url):
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise UnsafeImageURL("Unable to download image")
+    host = parsed.hostname.strip("[]").lower()
+    if host in {"localhost", "metadata.google.internal"} or host.endswith(
+        (".local", ".localhost")
+    ):
+        raise UnsafeImageURL("Unable to download image")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 0, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise UnsafeImageURL("Unable to download image") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise UnsafeImageURL("Unable to download image")
+
+
 def download_file_from_url(url, output_path):
     '''
         Download file from URL
     '''
-    response = requests.get(url, stream=True, timeout=10)
-    response.raise_for_status()
-    with open(output_path, 'wb') as file:
-        file.write(response.content)
-    print(f"File downloaded as {output_path}")
-    return True
+    current = url
+    for _ in range(5):
+        assert_safe_image_url(current)
+        response = requests.get(
+            current, stream=True, timeout=10, allow_redirects=False
+        )
+        if response.is_redirect:
+            location = response.headers.get("Location")
+            if not location:
+                response.raise_for_status()
+                raise requests.HTTPError("Redirect without Location", response=response)
+            current = urljoin(current, location)
+            continue
+        response.raise_for_status()
+        with open(output_path, 'wb') as file:
+            file.write(response.content)
+        print(f"File downloaded as {output_path}")
+        return True
+    raise requests.HTTPError("Too many redirects")
 
 
 def url_to_image(url:str) -> Image.Image:
@@ -36,6 +75,7 @@ def url_to_image(url:str) -> Image.Image:
         return None
 
     try:
+        assert_safe_image_url(url)
         response = requests.get(url, timeout=5, verify=True)
         response.raise_for_status()
 
@@ -56,6 +96,15 @@ def _open_image_file(path):
         raise HTTPException(status_code=400, detail="Invalid image") from exc
 
 
+def _remove_temp_file(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(f"Unable to remove temporary file {path}: {exc}")
+
+
 def image_upload_decorator(
     image_required: bool = False,
     image_file_param_name:str="image_file",
@@ -74,41 +123,44 @@ def image_upload_decorator(
             image_file_path = os.path.join(TEMP_DIR_PATH, input_filename)
             image_data = None
 
-            if image_file and image_url:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Send only one of image_file or image_url",
-                )
-
-            if image_file:
-                image_bytes = image_file.file.read()
-                try:
-                    image_data = Image.open(io.BytesIO(image_bytes)).convert('RGBA')
-                    image_data = ImageOps.exif_transpose(image_data)
-                    image_data.save(image_file_path, "PNG", quality=85, optimize=True)
-                except (UnidentifiedImageError, OSError) as exc:
-                    raise HTTPException(status_code=400, detail="Invalid image") from exc
-            elif image_url:
-                try:
-                    download_file_from_url(image_url, image_file_path)
-                except requests.RequestException as exc:
+            try:
+                if image_file and image_url:
                     raise HTTPException(
                         status_code=400,
-                        detail="Unable to download image",
-                    ) from exc
-                image_data = _open_image_file(image_file_path)
-            else:
-                if image_required:
-                    raise HTTPException(status_code=400, detail="Image Required")
+                        detail="Send only one of image_file or image_url",
+                    )
 
-            kwargs[image_url_param_name] = image_url
-            if image_file_path_name in kwargs:
-                kwargs[image_file_path_name] = image_file_path
-            if image_obj_name in kwargs:
-                kwargs[image_obj_name] = image_data
+                if image_file:
+                    image_bytes = image_file.file.read()
+                    try:
+                        image_data = Image.open(io.BytesIO(image_bytes)).convert('RGBA')
+                        image_data = ImageOps.exif_transpose(image_data)
+                        image_data.save(image_file_path, "PNG", quality=85, optimize=True)
+                    except (UnidentifiedImageError, OSError) as exc:
+                        raise HTTPException(status_code=400, detail="Invalid image") from exc
+                elif image_url:
+                    try:
+                        download_file_from_url(image_url, image_file_path)
+                    except (UnsafeImageURL, requests.RequestException) as exc:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Unable to download image",
+                        ) from exc
+                    image_data = _open_image_file(image_file_path)
+                else:
+                    if image_required:
+                        raise HTTPException(status_code=400, detail="Image Required")
 
-            result = await func(*args, **kwargs)
-            return result
+                kwargs[image_url_param_name] = image_url
+                if image_file_path_name in kwargs:
+                    kwargs[image_file_path_name] = image_file_path
+                if image_obj_name in kwargs:
+                    kwargs[image_obj_name] = image_data
+
+                result = await func(*args, **kwargs)
+                return result
+            finally:
+                _remove_temp_file(image_file_path)
 
         return wrapper
     return decorator
