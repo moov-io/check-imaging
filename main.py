@@ -12,19 +12,29 @@ from core.config import TEMP_DIR_PATH
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    os.makedirs(TEMP_DIR_PATH, mode=777, exist_ok=True)
+    os.makedirs(TEMP_DIR_PATH, mode=0o755, exist_ok=True)
 
     # Startup event: Start Ollama server
     print("Starting Ollama server...")
     # You might need to adjust the command based on your Ollama installation
-    ollama_process = subprocess.Popen(["ollama", "serve"])
-    print("Ollama server started.")
+    ollama_process = None
+    try:
+        ollama_process = subprocess.Popen(["ollama", "serve"])
+        print("Ollama server started.")
+    except FileNotFoundError:
+        print(
+            "Ollama binary not found. Install Ollama and pull llava:7b, "
+            "or POST /check-image returns 503."
+        )
+    except OSError as exc:
+        print(f"Unable to start Ollama server: {exc}")
 
     yield
-    print("Stopping Ollama server...")
-    ollama_process.terminate() # or ollama_process.kill() if terminate isn't enough
-    ollama_process.wait() # Wait for the process to terminate
-    print("Ollama server stopped.")
+    if ollama_process is not None:
+        print("Stopping Ollama server...")
+        ollama_process.terminate() # or ollama_process.kill() if terminate isn't enough
+        ollama_process.wait() # Wait for the process to terminate
+        print("Ollama server stopped.")
 
 
 # Create the FastAPI app instance
@@ -66,9 +76,11 @@ def custom_openapi():
     if app.openapi_schema:
         return app.openapi_schema
     openapi_schema = get_openapi(
-        title='Moov Check API',
+        title='Moov Check Imaging API',
         version='1.0.0',
-        description="This is the API document for moov check.",
+        description=(
+            "Extract data from a check image with a local Ollama llava:7b model."
+        ),
         servers=[{'url': 'http://localhost:8000' }],
         routes=app.routes,
     )
@@ -84,14 +96,6 @@ app.openapi = custom_openapi
 def generate_openapi():
     with open("openapi.json", "w") as f:
         jsonContent = app.openapi()
-
-        path_keys = jsonContent['paths'].keys()
-        for path_key in path_keys:
-            path = jsonContent['paths'][path_key]
-            method_keys = path.keys()
-            for method_key in method_keys:
-                if 'parameters' in path[method_key]:
-                    del jsonContent['paths'][path_key][method_key]['parameters']
         json.dump(jsonContent, f, indent=2)
 
 if __name__ == "__main__":
