@@ -1,38 +1,63 @@
 # Check Imaging API
 
-Get information from your check image.
+Extract data from a check image with a local Ollama `llava:7b` model. The API returns JSON with the check number, date, amount, payor, payee, bank, memo and MICR fields.
+
+This repository also includes `check_imaging.py`, a Python helper that converts a check image to a black-and-white TIFF for an X9 / Image Cash Letter file. The HTTP API does not call that helper.
+
+## Prerequisites
+
+- Python 3.12 or 3.13
+- [Ollama](https://ollama.com/) on the host. At startup the API starts `ollama serve`.
+- The `llava:7b` model (about 4.7 GB). A GPU is recommended.
+
+Install Ollama and pull the model:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull llava:7b
+```
+
+If the model is not present, `POST /check-image` returns HTTP 503.
+
+## Run locally
+
+From the project root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --port 8000
+```
+
+The API starts `ollama serve` when the process starts. If the `ollama` binary is not on `PATH`, the API still starts, and `POST /check-image` returns HTTP 503 until Ollama and `llava:7b` are available.
+
+The API is at `http://localhost:8000`. Open `http://localhost:8000/docs` for the interactive schema.
 
 ## Installation (Docker)
 
-### 1. Build the Image
+### 1. Build the image
 
-From the project root (where your `Dockerfile` lives):
+From the project root (where the `Dockerfile` lives):
 
 ```bash
 docker build -t check-imaging:latest .
 ```
 
-> **Note on Dependencies:**
->
-> - If your processing pipeline needs ImageMagick 7+ or the MICR font inside the container, make sure your `Dockerfile` installs them (e.g., `apt-get update && apt-get install -y imagemagick fonts-...`).
-> - If you want the Ollama CLI available in the container, add the following to your `Dockerfile`:
->   ```dockerfile
->   RUN curl -fsSL https://ollama.com/install.sh | sh
->   ```
-> - Optionally, to add the Python client for Ollama:
->   ```dockerfile
->   RUN conda install -c conda-forge ollama-python -y
->   ```
+The image installs Ollama. It does not include the `llava:7b` model.
 
 ### 2. Run the API
 
 Expose the FastAPI app on port 8000:
 
 ```bash
-docker run --rm -p 8000:8000 check-imaging:latest
+docker run --rm -d --name check-imaging -p 8000:8000 check-imaging:latest
+docker exec check-imaging ollama pull llava:7b
 ```
 
-Your API will be available at `http://localhost:8000`.
+On a host with a GPU, add `--gpus all` to `docker run`.
+
+The API is at `http://localhost:8000`. Open `http://localhost:8000/docs` for the schema.
 
 ## API Usage
 
@@ -41,6 +66,8 @@ Your API will be available at `http://localhost:8000`.
 ```
 POST /check-image
 ```
+
+See also the OpenAPI schema at `/docs`.
 
 ### How to Send Input
 
@@ -51,13 +78,47 @@ You can either upload a file or provide an image URL via `multipart/form-data`.
 
 > **Important:** Only send one of `image_file` or `image_url` per request.
 
-### Optional Fields
+The handler returns HTTP 400 when the request has no image, both fields, a file that is not an image, or a URL that it cannot download. It returns HTTP 503 when the `llava:7b` model is not available. It returns HTTP 400 with `"Failed to parse check."` when the model output is not valid check data.
 
-You may support the following optional fields in the form data:
+The amount, date and MICR values come from the vision model, so the same image can produce a different result on a later request.
 
--   `threshold` (float): e.g., `0.67`
+### Response
+
+A successful request returns HTTP 200 and a JSON object that matches the `Check` model in `schemas/schemas.py`. Example:
+
+```json
+{
+  "check_number": "0000",
+  "date": "2026-01-01",
+  "amount": {
+    "numeric": 0.0,
+    "written": "Zero and 00/100"
+  },
+  "payor": {
+    "name": "Sample Payor",
+    "address": null
+  },
+  "payee": {
+    "name": "Sample Payee",
+    "address": null
+  },
+  "bank": {
+    "name": "Sample Bank",
+    "code": null
+  },
+  "memo": null,
+  "signature": null,
+  "micr": {
+    "routing_number": "000000000",
+    "account_number": "000000000000",
+    "check_number": "0000"
+  }
+}
+```
 
 ### Examples
+
+`tests/sample_check_front.jpg` is a synthetic sample image. It is marked SAMPLE / VOID and is not a negotiable instrument.
 
 #### cURL
 
@@ -65,10 +126,10 @@ You may support the following optional fields in the form data:
 
 ```bash
 curl -X POST http://localhost:8000/check-image \
-  -F "image_file=@tests/check_front.jpg"
+  -F "image_file=@tests/sample_check_front.jpg"
 ```
 
-This will save the converted TIFF to `check_front.tiff`.
+This returns JSON with the extracted check fields. The API does not write a TIFF file.
 
 ##### Use a remote image URL
 
@@ -85,8 +146,9 @@ curl -X POST http://localhost:8000/check-image \
 import requests
 
 url = "http://localhost:8000/check-image"
-files = {"image_file": open("tests/check_front.jpg", "rb")}
+files = {"image_file": open("tests/sample_check_front.jpg", "rb")}
 resp = requests.post(url, files=files)
+print(resp.status_code)
 print(resp.text)
 ```
 
@@ -100,5 +162,14 @@ data = {
     "image_url": "https://example.com/path/to/check_front.jpg",
 }
 resp = requests.post(url, data=data)
+print(resp.status_code)
 print(resp.text)
 ```
+
+## Security and deployment
+
+Run this service on a private network. Place a reverse proxy in front of the API before you expose port 8000 outside a trusted network. Limit who can reach the service.
+
+## X9 TIFF helper
+
+`check_imaging.format_check_image_for_x9` converts an image to a 240 dpi, Group 4 TIFF that is suitable for an X9 file. This helper is not an HTTP endpoint. It needs ImageMagick / MagickWand on the host. The optional `threshold` argument sets the black-and-white cutoff (`0.0` is all white, `1.0` is all black).
