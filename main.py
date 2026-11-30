@@ -52,14 +52,21 @@ async def http_exception_handler(request, exc):
 async def generic_exception_handler(request, exc):
     return JSONResponse(status_code=500, content={"message": "Internal Server Error"})
 
-# Enable CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Allow requests from any origin
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["*"],
-)
+# Cross-origin access is off unless CORS_ALLOW_ORIGINS is set to a
+# comma-separated list of origins. "*" cannot be used with credentials.
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ALLOW_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials="*" not in _cors_origins,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["*"],
+    )
 
 @app.get('/health', tags=["Other"])
 def health():

@@ -170,6 +170,10 @@ print(resp.text)
 
 Run this service on a private network. Place a reverse proxy in front of the API before you expose port 8000 outside a trusted network. Limit who can reach the service.
 
+The API has no authentication. Anyone who can reach the port can submit images and read the extracted fields. Put an authenticating proxy in front of the service before you expose it.
+
+Temporary upload files are deleted after each request. `image_url` only fetches public HTTP or HTTPS addresses. Browser cross-origin access is off unless you set `CORS_ALLOW_ORIGINS` to a comma-separated list of allowed origins.
+
 ## X9 TIFF helper
 
 `check_imaging.format_check_image_for_x9` converts an image to a 240 dpi, Group 4 TIFF that is suitable for an X9 file. This helper is not an HTTP endpoint. It needs ImageMagick / MagickWand on the host. The optional `threshold` argument sets the black-and-white cutoff (`0.0` is all white, `1.0` is all black).
