@@ -141,3 +141,40 @@ def test_default_cors_does_not_allow_any_origin(client):
     # CORS middleware is off by default, so the preflight is not accepted.
     assert response.headers.get("access-control-allow-origin") != "*"
     assert response.headers.get("access-control-allow-credentials") != "true"
+
+
+def test_does_not_start_ollama_serve_when_host_is_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "http://ollama.example:11434")
+    with patch("main.subprocess.Popen") as popen, \
+            patch("main.TEMP_DIR_PATH", str(tmp_path)), \
+            patch("helpers.helpers.TEMP_DIR_PATH", str(tmp_path)):
+        from main import app
+        with TestClient(app) as test_client:
+            assert test_client.get("/health").status_code == 200
+        popen.assert_not_called()
+
+
+def test_starts_ollama_serve_when_host_is_unset(tmp_path, monkeypatch):
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    process = MagicMock()
+    with patch("main.subprocess.Popen", return_value=process) as popen, \
+            patch("main.TEMP_DIR_PATH", str(tmp_path)), \
+            patch("helpers.helpers.TEMP_DIR_PATH", str(tmp_path)):
+        from main import app
+        with TestClient(app) as test_client:
+            assert test_client.get("/health").status_code == 200
+        popen.assert_called_once_with(["ollama", "serve"])
+        process.terminate.assert_called_once()
+        process.wait.assert_called_once()
+
+
+def test_starts_when_ollama_binary_is_missing(tmp_path, monkeypatch):
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    with patch("main.subprocess.Popen") as popen, \
+            patch("main.TEMP_DIR_PATH", str(tmp_path)), \
+            patch("helpers.helpers.TEMP_DIR_PATH", str(tmp_path)):
+        popen.side_effect = FileNotFoundError("ollama")
+        from main import app
+        with TestClient(app) as test_client:
+            assert test_client.get("/health").status_code == 200
+        popen.assert_called_once_with(["ollama", "serve"])
