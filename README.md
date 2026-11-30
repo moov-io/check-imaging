@@ -7,7 +7,7 @@ This repository also includes `check_imaging.py`, a Python helper that converts 
 ## Prerequisites
 
 - Python 3.12 or 3.13
-- [Ollama](https://ollama.com/) on the host. At startup the API starts `ollama serve`.
+- [Ollama](https://ollama.com/). By default the API starts `ollama serve` on the local host. If you set `OLLAMA_HOST`, the API uses that host and does not start `ollama serve`.
 - The `llava:7b` model (about 4.7 GB). A GPU is recommended.
 
 Install Ollama and pull the model:
@@ -30,11 +30,20 @@ pip install -r requirements.txt
 uvicorn main:app --port 8000
 ```
 
-The API starts `ollama serve` when the process starts. If the `ollama` binary is not on `PATH`, the API still starts, and `POST /check-image` returns HTTP 503 until Ollama and `llava:7b` are available.
+When `OLLAMA_HOST` is not set, the API starts `ollama serve` as the process starts. If the `ollama` binary is not on `PATH`, the API still starts, and `POST /check-image` returns HTTP 503 until Ollama and `llava:7b` are available.
+
+To use an Ollama server that already runs, set `OLLAMA_HOST` to that address. The API does not start `ollama serve` when `OLLAMA_HOST` is set.
+
+```bash
+export OLLAMA_HOST=http://127.0.0.1:11434
+uvicorn main:app --port 8000
+```
 
 The API is at `http://localhost:8000`. Open `http://localhost:8000/docs` for the interactive schema.
 
 ## Installation (Docker)
+
+The image is based on Python 3.13. It installs ImageMagick and MagickWand so that the `check_imaging.py` library can import Wand. The image does not use Conda.
 
 ### 1. Build the image
 
@@ -56,6 +65,14 @@ docker exec check-imaging ollama pull llava:7b
 ```
 
 On a host with a GPU, add `--gpus all` to `docker run`.
+
+To use an Ollama server outside the container, set `OLLAMA_HOST` to that address. The API does not start `ollama serve` in the container when `OLLAMA_HOST` is set:
+
+```bash
+docker run --rm -d --name check-imaging -p 8000:8000 \
+  -e OLLAMA_HOST=http://192.0.2.10:11434 \
+  check-imaging:latest
+```
 
 The API is at `http://localhost:8000`. Open `http://localhost:8000/docs` for the schema.
 

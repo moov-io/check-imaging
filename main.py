@@ -14,20 +14,23 @@ from core.config import TEMP_DIR_PATH
 async def lifespan(app: FastAPI):
     os.makedirs(TEMP_DIR_PATH, mode=0o755, exist_ok=True)
 
-    # Startup event: Start Ollama server
-    print("Starting Ollama server...")
-    # You might need to adjust the command based on your Ollama installation
+    # When OLLAMA_HOST is set, use that server and do not start ollama serve.
     ollama_process = None
-    try:
-        ollama_process = subprocess.Popen(["ollama", "serve"])
-        print("Ollama server started.")
-    except FileNotFoundError:
-        print(
-            "Ollama binary not found. Install Ollama and pull llava:7b, "
-            "or POST /check-image returns 503."
-        )
-    except OSError as exc:
-        print(f"Unable to start Ollama server: {exc}")
+    ollama_host = os.environ.get("OLLAMA_HOST", "").strip()
+    if ollama_host:
+        print(f"Using Ollama at {ollama_host}.")
+    else:
+        print("Starting Ollama server...")
+        try:
+            ollama_process = subprocess.Popen(["ollama", "serve"])
+            print("Ollama server started.")
+        except FileNotFoundError:
+            print(
+                "Ollama binary not found. Install Ollama and pull llava:7b, "
+                "or POST /check-image returns 503."
+            )
+        except OSError as exc:
+            print(f"Unable to start Ollama server: {exc}")
 
     yield
     if ollama_process is not None:
