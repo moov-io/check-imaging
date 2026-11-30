@@ -2,7 +2,6 @@ from io import BytesIO
 import os.path
 
 from wand.color import Color
-from wand.compat import nested
 from wand.drawing import Drawing
 from wand.image import Image
 
@@ -95,10 +94,8 @@ def create_deposit_ticket_front(bank_name, issued_date, payee_name,
     Returns:
         BytesIO
     """
-    with nested(
-        Image(width=600, height=230, background=Color('white')),
-        Drawing()
-    ) as (img, draw):
+    with Image(width=600, height=230, background=Color('white')) as img, \
+            Drawing() as draw:
         img.resolution = (240.0, 240.0)
 
         cols = [25, 400]

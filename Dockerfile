@@ -1,31 +1,34 @@
 # Use a Miniconda base image
 FROM continuumio/miniconda3:latest
 
+# Accept Anaconda channel Terms of Service so `conda create` can run
+# in a non-interactive build. See https://www.anaconda.com/docs/getting-started/tos-plugin
+ENV CONDA_PLUGINS_AUTO_ACCEPT_TOS=true
+
 # Set the working directory inside the container
 WORKDIR /app
 
-# Copy environment.yml if you have one for Conda packages
-# COPY environment.yml .
-# RUN conda env create -f environment.yml
-# ENV PATH="/opt/conda/envs/your_env_name/bin:$PATH"
-# ACTIVATE CONDA ENVIRONMENT (if using environment.yml)
-# RUN echo "conda activate your_env_name" >> ~/.bashrc
-# SHELL ["/bin/bash", "--login", "-c"]
+# ImageMagick / MagickWand is required by check_imaging.py (X9 TIFF helper).
+# curl is required to install Ollama.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        imagemagick \
+        libmagickwand-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Create a new Conda environment for your application
 RUN conda create -n check-image python=3.13 -y
-# Activate the Conda environment for subsequent commands
-SHELL ["conda", "run", "-n", "check-image", "/bin/bash", "-c"]
+# Put the environment on PATH so later RUN steps and CMD find uvicorn
+ENV PATH="/opt/conda/envs/check-image/bin:$PATH"
 
 # Copy requirements.txt and install Python dependencies using pip
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install Uvicorn (if not in requirements.txt)
-RUN pip install --no-cache-dir uvicorn
-
 # Install Ollama (using the official script for Linux)
 # This assumes you want Ollama server running within this container
+# The container does not include the llava:7b model. Pull it after start:
+#   docker exec <container> ollama pull llava:7b
 RUN curl -fsSL https://ollama.com/install.sh | sh
 
 # Copy your application code
