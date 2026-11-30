@@ -1,4 +1,5 @@
 import asyncio
+import os
 from unittest.mock import patch
 
 import pytest
@@ -38,6 +39,7 @@ def test_download_rejects_http_error_status(tmp_path):
 
     error = requests.HTTPError("404 Client Error")
     with patch("helpers.helpers.TEMP_DIR_PATH", str(tmp_path)), \
+            patch("helpers.helpers.assert_safe_image_url"), \
             patch("helpers.helpers.requests.get", side_effect=error):
         with pytest.raises(HTTPException) as exc_info:
             asyncio.run(endpoint(image_url="https://example.test/missing.png"))
@@ -63,3 +65,71 @@ def test_download_happens_once(tmp_path):
         asyncio.run(endpoint(image_url="https://example.test/check.png"))
 
     assert calls["count"] == 1
+
+
+def test_local_and_non_http_urls_are_rejected():
+    from helpers.helpers import UnsafeImageURL, assert_safe_image_url
+
+    urls = [
+        "file:///tmp/sample.png",
+        "gopher://example.com/x",
+        "http://127.0.0.1/check.png",
+        "http://localhost/check.png",
+        "http://10.0.0.1/check.png",
+        "http://192.168.1.10/check.png",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/check.png",
+    ]
+    for url in urls:
+        with pytest.raises(UnsafeImageURL):
+            assert_safe_image_url(url)
+
+
+def test_redirect_to_local_address_is_rejected(tmp_path):
+    from helpers.helpers import UnsafeImageURL, download_file_from_url
+
+    class FakeResponse:
+        def __init__(self):
+            self.is_redirect = True
+            self.status_code = 302
+            self.headers = {"Location": "http://127.0.0.1/secret.png"}
+            self.content = b""
+
+        def raise_for_status(self):
+            return None
+
+    with patch("helpers.helpers.assert_safe_image_url") as safe, \
+            patch("helpers.helpers.requests.get", return_value=FakeResponse()):
+        def _safe(url):
+            if "127.0.0.1" in url:
+                raise UnsafeImageURL("Unable to download image")
+        safe.side_effect = _safe
+        with pytest.raises(UnsafeImageURL):
+            download_file_from_url("https://example.test/check.png", str(tmp_path / "out.png"))
+
+
+def test_temp_file_is_removed_after_request(tmp_path):
+    saved = {}
+
+    @image_upload_decorator(image_required=True)
+    async def endpoint(**kwargs):
+        saved["path"] = kwargs["image_file_path"]
+        assert os.path.exists(kwargs["image_file_path"])
+        return kwargs
+
+    class FakeFile:
+        def read(self):
+            from io import BytesIO
+            from PIL import Image as PILImage
+            buf = BytesIO()
+            PILImage.new("RGB", (4, 4), "white").save(buf, format="PNG")
+            return buf.getvalue()
+
+    class FakeUpload:
+        file = FakeFile()
+
+    with patch("helpers.helpers.TEMP_DIR_PATH", str(tmp_path)):
+        asyncio.run(endpoint(image_file=FakeUpload(), image_file_path=None))
+
+    assert "path" in saved
+    assert not os.path.exists(saved["path"])
