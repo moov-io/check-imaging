@@ -234,4 +234,4 @@ with open("check_front.tiff", "wb") as out_file:
     out_file.write(converted.getvalue())
 ```
 
-`check_imaging.py` also has `create_deposit_ticket_front` and `create_deposit_ticket_back`. These functions make the front and back images of a deposit ticket for an Image Cash Letter file. The HTTP API does not call them. `create_deposit_ticket_front` needs a MICR font that ImageMagick can find under the name `MICR`. If ImageMagick does not list a font named `MICR`, the function raises `RuntimeError` and names the missing font. This repository does not include a MICR font.
+`check_imaging.py` also has `create_deposit_ticket_front` and `create_deposit_ticket_back`. These functions make the front and back images of a deposit ticket for an Image Cash Letter file. The HTTP API does not call them. `create_deposit_ticket_front` needs a MICR font that ImageMagick can find under the name `MICR`. If ImageMagick does not list a font named `MICR`, or if ImageMagick raises an error that it cannot read that font (as ImageMagick 6 does), the function raises a `RuntimeError` that names the `MICR` font. This repository does not include a MICR font.
