@@ -6,7 +6,7 @@ This repository also includes `check_imaging.py`, a Python helper that converts 
 
 ## Prerequisites
 
-- Python 3.12 or 3.13
+- Python 3.12, 3.13 or 3.14
 - [Ollama](https://ollama.com/). By default the API starts `ollama serve` on the local host. If you set `OLLAMA_HOST`, the API uses that host and does not start `ollama serve`.
 - The `llava:7b` model (about 4.7 GB). A GPU is recommended.
 
@@ -43,7 +43,7 @@ The API is at `http://localhost:8000`. Open `http://localhost:8000/docs` for the
 
 ## Installation (Docker)
 
-The image is based on Python 3.13. It installs ImageMagick and MagickWand so that the `check_imaging.py` library can import Wand. The image does not use Conda.
+The image is based on Python 3.14. It installs ImageMagick and MagickWand so that the `check_imaging.py` library can import Wand. The image does not use Conda.
 
 ### 1. Build the image
 
@@ -54,6 +54,8 @@ docker build -t check-imaging:latest .
 ```
 
 The image installs Ollama. It does not include the `llava:7b` model.
+
+The image is about 4.4 GB before you download the `llava:7b` model. The container runs as root.
 
 ### 2. Run the API
 
@@ -150,6 +152,8 @@ This returns JSON with the extracted check fields. The API does not write a TIFF
 
 ##### Use a remote image URL
 
+The `image_url` value below is a placeholder. Replace it with the URL of an image that the API can reach.
+
 ```bash
 curl -X POST http://localhost:8000/check-image \
   -F "image_url=https://example.com/path/to/check_front.jpg"
@@ -170,6 +174,8 @@ print(resp.text)
 ```
 
 ##### Use a remote image URL
+
+The `image_url` value below is a placeholder. Replace it with the URL of an image that the API can reach.
 
 ```python
 import requests
@@ -194,3 +200,38 @@ Temporary upload files are deleted after each request. `image_url` only fetches 
 ## X9 TIFF helper
 
 `check_imaging.format_check_image_for_x9` converts an image to a 240 dpi, Group 4 TIFF that is suitable for an X9 file. This helper is not an HTTP endpoint. It needs ImageMagick / MagickWand on the host. The optional `threshold` argument sets the black-and-white cutoff (`0.0` is all white, `1.0` is all black).
+
+To use the helper on a host, install ImageMagick and the MagickWand library. ImageMagick 7 or later is recommended. ImageMagick 6 has a bug that can make the black-and-white image red.
+
+On Debian or Ubuntu:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y imagemagick libmagickwand-dev
+```
+
+On Debian 12 and Ubuntu 24.04, the `imagemagick` package is ImageMagick 6. On Debian 13 and later releases, it is ImageMagick 7. The Docker image uses Debian and ImageMagick 7.
+
+On macOS, with Homebrew:
+
+```bash
+brew install imagemagick
+```
+
+Then install the Python dependencies and convert an image:
+
+```bash
+pip install -r requirements.txt
+```
+
+```python
+from check_imaging import format_check_image_for_x9
+
+with open("tests/sample_check_front.jpg", "rb") as in_file:
+    converted = format_check_image_for_x9(in_file, threshold=0.67)
+
+with open("check_front.tiff", "wb") as out_file:
+    out_file.write(converted.getvalue())
+```
+
+`check_imaging.py` also has `create_deposit_ticket_front` and `create_deposit_ticket_back`. These functions make the front and back images of a deposit ticket for an Image Cash Letter file. The HTTP API does not call them. `create_deposit_ticket_front` needs a MICR font that ImageMagick can find under the name `MICR`. If ImageMagick does not list a font named `MICR`, or if ImageMagick raises an error that it cannot read that font (as ImageMagick 6 does), the function raises a `RuntimeError` that names the `MICR` font. This repository does not include a MICR font.

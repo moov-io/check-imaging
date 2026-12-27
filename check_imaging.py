@@ -4,6 +4,7 @@ import os.path
 from wand.color import Color
 from wand.drawing import Drawing
 from wand.image import Image
+from wand.version import fonts
 
 
 def format_check_image_for_x9(in_file, threshold=0.5,
@@ -98,6 +99,18 @@ def create_deposit_ticket_front(bank_name, issued_date, payee_name,
             Drawing() as draw:
         img.resolution = (240.0, 240.0)
 
+        # The MICR line needs a font that ImageMagick knows as 'MICR'.
+        # When that font is missing, ImageMagick 7 draws the line with a
+        # different font or does not draw it, and ImageMagick 6 raises
+        # an error. Raise an error here, so the caller knows that the MICR
+        # font is missing. ImageMagick matches font names without
+        # regard to case.
+        if not any(name.lower() == 'micr' for name in fonts('*')):
+            raise RuntimeError(
+                "unable to read the 'MICR' font; install a MICR font "
+                "that ImageMagick can find under the name 'MICR'"
+            )
+
         cols = [25, 400]
         rows = [26, 62, 102, 142, 202]
 
@@ -131,7 +144,19 @@ def create_deposit_ticket_front(bank_name, issued_date, payee_name,
             transaction_code=transaction_code,
             amount=int(amount * 100)
         )
-        img.annotate(micr_str, draw, left=cols[0], baseline=rows[4])
+        try:
+            img.annotate(micr_str, draw, left=cols[0], baseline=rows[4])
+        except Exception as exc:
+            # ImageMagick 6 raises an error for a missing font, but
+            # ImageMagick 7 reports a warning. Some ImageMagick builds
+            # can list the font and still fail to read it.
+            message = str(exc).lower()
+            if 'font' not in message or 'micr' not in message:
+                raise
+            raise RuntimeError(
+                "unable to read the 'MICR' font; install a MICR font "
+                "that ImageMagick can find under the name 'MICR'"
+            ) from exc
 
         # Convert image
         img.transform_colorspace('gray')

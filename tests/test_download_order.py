@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import os
 from unittest.mock import patch
 
@@ -6,7 +7,11 @@ import pytest
 import requests
 from fastapi import HTTPException
 
+from wand.exceptions import TypeError as WandTypeError
+
 from helpers.helpers import image_upload_decorator
+
+import check_imaging
 
 
 def test_url_is_downloaded_to_the_local_path(tmp_path):
@@ -133,3 +138,69 @@ def test_temp_file_is_removed_after_request(tmp_path):
 
     assert "path" in saved
     assert not os.path.exists(saved["path"])
+
+
+SAMPLE_CHECK_FRONT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "sample_check_front.jpg"
+)
+
+
+def test_x9_helper_converts_the_sample_image():
+    with open(SAMPLE_CHECK_FRONT, "rb") as in_file:
+        converted = check_imaging.format_check_image_for_x9(in_file, threshold=0.67)
+    assert converted.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
+
+
+def _deposit_ticket_front():
+    return check_imaging.create_deposit_ticket_front(
+        "Sample Bank", datetime.date(2026, 1, 1), "Sample Payee",
+        1, 10.00, 1, "123456780", "123456789",
+    )
+
+
+def test_deposit_ticket_front_raises_when_the_micr_font_is_not_listed(monkeypatch):
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["DejaVu-Sans-Bold"])
+    with pytest.raises(RuntimeError, match="MICR"):
+        _deposit_ticket_front()
+
+
+def test_deposit_ticket_front_returns_a_tiff_when_the_micr_font_is_listed(monkeypatch):
+    # ImageMagick matches font names without regard to case. Stub the
+    # drawing, so the test does not need a MICR font on the host.
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["micr"])
+    monkeypatch.setattr(check_imaging.Image, "annotate", lambda *args, **kwargs: None)
+    result = _deposit_ticket_front()
+    assert result.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
+
+
+def test_deposit_ticket_front_reports_a_micr_font_read_error(monkeypatch):
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["MICR"])
+
+    def fail_with_font_error(self, text, *args, **kwargs):
+        # Fail only for the MICR line, which starts with '$'.
+        if str(text).startswith('$'):
+            raise WandTypeError(
+                "unable to read font `MICR' @ error/annotate.c/RenderFreetype/1660"
+            )
+
+    monkeypatch.setattr(check_imaging.Image, "annotate", fail_with_font_error)
+    with pytest.raises(RuntimeError, match="MICR") as excinfo:
+        _deposit_ticket_front()
+    assert isinstance(excinfo.value.__cause__, WandTypeError)
+
+
+def test_deposit_ticket_back_returns_a_tiff():
+    result = check_imaging.create_deposit_ticket_back()
+    assert result.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
+
+
+def test_deposit_ticket_front_passes_on_other_annotate_errors(monkeypatch):
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["MICR"])
+
+    def fail_with_other_error(self, text, *args, **kwargs):
+        if str(text).startswith('$'):
+            raise WandTypeError("unable to read pixel cache @ error/cache.c")
+
+    monkeypatch.setattr(check_imaging.Image, "annotate", fail_with_other_error)
+    with pytest.raises(WandTypeError, match="pixel cache"):
+        _deposit_ticket_front()
