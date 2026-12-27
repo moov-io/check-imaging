@@ -1,12 +1,14 @@
 import asyncio
 import datetime
 import os
+import warnings
 from unittest.mock import patch
 
 import pytest
 import requests
 from fastapi import HTTPException
 
+from wand.exceptions import WandException
 from wand.version import fonts
 
 from helpers.helpers import image_upload_decorator
@@ -168,10 +170,18 @@ def test_deposit_ticket_front_returns_a_tiff_when_the_micr_font_is_listed(monkey
     # ImageMagick matches font names without regard to case.
     monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["micr"])
     if not any(name.lower() == "micr" for name in fonts("*")):
-        # No MICR font is installed. ImageMagick draws the MICR line
-        # with a different font, and the function still returns a TIFF.
-        with pytest.warns(Warning, match="MICR"):
-            result = _deposit_ticket_front()
+        # No MICR font is installed. The result depends on the
+        # ImageMagick version. ImageMagick 7 gives a warning and draws
+        # the MICR line with a different font. ImageMagick 6 raises an
+        # error. Both must refer to the MICR font.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                result = _deposit_ticket_front()
+            except WandException as err:
+                assert "MICR" in str(err)
+                return
+        assert any("MICR" in str(w.message) for w in caught)
     else:
         result = _deposit_ticket_front()
     assert result.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
