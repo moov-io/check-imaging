@@ -1,3 +1,7 @@
 __pypackages__/
 __pycache__/
 tmp
+openapi.json
+.venv/
+venv/
+.pytest_cache/

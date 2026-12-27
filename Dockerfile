@@ -5,10 +5,12 @@ WORKDIR /app
 
 # ImageMagick / MagickWand is required by check_imaging.py (X9 TIFF helper).
 # curl is required to install Ollama.
+# zstd is required by the Ollama install script to extract its archive.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         imagemagick \
         libmagickwand-dev \
+        zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements.txt and install Python dependencies using pip

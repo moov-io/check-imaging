@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import os
 from unittest.mock import patch
 
@@ -6,7 +7,11 @@ import pytest
 import requests
 from fastapi import HTTPException
 
+from wand.version import fonts
+
 from helpers.helpers import image_upload_decorator
+
+import check_imaging
 
 
 def test_url_is_downloaded_to_the_local_path(tmp_path):
@@ -133,3 +138,45 @@ def test_temp_file_is_removed_after_request(tmp_path):
 
     assert "path" in saved
     assert not os.path.exists(saved["path"])
+
+
+SAMPLE_CHECK_FRONT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "sample_check_front.jpg"
+)
+
+
+def test_x9_helper_converts_the_sample_image():
+    with open(SAMPLE_CHECK_FRONT, "rb") as in_file:
+        converted = check_imaging.format_check_image_for_x9(in_file, threshold=0.67)
+    assert converted.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
+
+
+def _deposit_ticket_front():
+    return check_imaging.create_deposit_ticket_front(
+        "Sample Bank", datetime.date(2026, 1, 1), "Sample Payee",
+        1, 10.00, 1, "123456780", "123456789",
+    )
+
+
+def test_deposit_ticket_front_raises_when_the_micr_font_is_not_listed(monkeypatch):
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["DejaVu-Sans-Bold"])
+    with pytest.raises(RuntimeError, match="MICR"):
+        _deposit_ticket_front()
+
+
+def test_deposit_ticket_front_returns_a_tiff_when_the_micr_font_is_listed(monkeypatch):
+    # ImageMagick matches font names without regard to case.
+    monkeypatch.setattr(check_imaging, "fonts", lambda pattern: ["micr"])
+    if not any(name.lower() == "micr" for name in fonts("*")):
+        # No MICR font is installed. ImageMagick draws the MICR line
+        # with a different font, and the function still returns a TIFF.
+        with pytest.warns(Warning, match="MICR"):
+            result = _deposit_ticket_front()
+    else:
+        result = _deposit_ticket_front()
+    assert result.getvalue()[:4] in (b"II*\x00", b"MM\x00*")
+
+
+def test_deposit_ticket_back_returns_a_tiff():
+    result = check_imaging.create_deposit_ticket_back()
+    assert result.getvalue()[:4] in (b"II*\x00", b"MM\x00*")

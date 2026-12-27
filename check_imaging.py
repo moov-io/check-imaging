@@ -4,6 +4,7 @@ import os.path
 from wand.color import Color
 from wand.drawing import Drawing
 from wand.image import Image
+from wand.version import fonts
 
 
 def format_check_image_for_x9(in_file, threshold=0.5,
@@ -97,6 +98,18 @@ def create_deposit_ticket_front(bank_name, issued_date, payee_name,
     with Image(width=600, height=230, background=Color('white')) as img, \
             Drawing() as draw:
         img.resolution = (240.0, 240.0)
+
+        # The MICR line needs a font that ImageMagick knows as 'MICR'.
+        # When that font is missing, ImageMagick draws the line with a
+        # different font or does not draw it, and it does not raise an
+        # error. Raise an error here, so the caller knows that the MICR
+        # font is missing. ImageMagick matches font names without
+        # regard to case.
+        if not any(name.lower() == 'micr' for name in fonts('*')):
+            raise RuntimeError(
+                "unable to read the 'MICR' font; install a MICR font "
+                "that ImageMagick can find under the name 'MICR'"
+            )
 
         cols = [25, 400]
         rows = [26, 62, 102, 142, 202]
