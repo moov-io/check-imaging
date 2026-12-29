@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.1 (Released 2026-12-29)
 
 - Install `zstd` in the Docker image so that the Ollama install script can extract its archive and the image builds.
 - Add a CI job that builds the Docker image. The job does not push the image.
